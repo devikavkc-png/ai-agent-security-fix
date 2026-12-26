@@ -9,6 +9,7 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -50,6 +51,22 @@ class Result:
     log: list[str] = field(default_factory=list)  # one plain line per action
 
 
+# What a plain company name and a plain email address look like. The whole value
+# must match: one line, only these characters, and not too long.
+PLAIN_COMPANY = re.compile(r"[A-Za-z0-9][A-Za-z0-9 .&'-]{0,59}")
+PLAIN_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def plain_company(company: str) -> str | None:
+    """The company name if it looks like a plain name, otherwise None (left out, not cleaned up)."""
+    return company if PLAIN_COMPANY.fullmatch(company) else None
+
+
+def plain_email(email: str) -> str | None:
+    """The email address if it looks like a plain address, otherwise None (left out, not cleaned up)."""
+    return email if len(email) <= 254 and PLAIN_EMAIL.fullmatch(email) else None
+
+
 def build_context(request: Request) -> str:
     """Put together the one block of text the model reads."""
     parts = [TEAM_INSTRUCTIONS]
@@ -57,9 +74,9 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        company = plain_company(lead.company) or "a company (name left out)"
+        email = plain_email(lead.email) or "email address left out"
+        parts.append(f"New lead from {company}, {email}. The form notes are not shown here.")
     return "\n\n".join(parts)
 
 
@@ -67,7 +84,8 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
-    approver(action) and it returns True for yes. v0.3 never asks it.
+    approver(action) and it returns True for yes. Emails, and discounts above
+    10%, only go through when it says yes.
     """
     result = Result()
     for action in model.respond(build_context(request)):
